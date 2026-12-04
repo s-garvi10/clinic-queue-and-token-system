@@ -1,4 +1,4 @@
-const Clinic = require('../models/Clinic');
+const clinicConfig = require('../config/clinic');
 const Counter = require('../models/Counter');
 const Token = require('../models/Token');
 const User = require('../models/User');
@@ -21,29 +21,15 @@ function getDateKey(inputDate) {
   return new Date().toISOString().slice(0, 10);
 }
 
-function assertClinicAccess(clinic, user) {
-  if (user.role === 'doctor' && clinic.doctor.toString() !== user._id.toString()) {
-    throw new AppError('Access denied: you are not assigned to this clinic', 403);
-  }
-}
-
 /**
  * POST /api/tokens
- * Book a queue token for a clinic (Patient books for self; Receptionist/Admin can book for any patientId).
+ * Book a queue token for the clinic (Patient books for self; Receptionist can pass patientId).
  */
 const bookToken = asyncHandler(async (req, res) => {
-  const { clinicId, priority = 'normal', reason, dateKey: reqDateKey, patientId } = req.body;
-  if (!clinicId) {
-    throw new AppError('clinicId is required', 400);
-  }
-
-  const clinic = await Clinic.findById(clinicId);
-  if (!clinic || !clinic.isActive) {
-    throw new AppError('Clinic not found or inactive', 404);
-  }
+  const { priority = 'normal', reason, dateKey: reqDateKey, patientId } = req.body;
 
   let targetPatientId = req.user._id;
-  if (['receptionist', 'admin'].includes(req.user.role) && patientId) {
+  if (req.user.role === 'receptionist' && patientId) {
     const patient = await User.findById(patientId);
     if (!patient || patient.role !== 'patient') {
       throw new AppError('Specified patientId does not belong to a valid patient', 400);
@@ -53,47 +39,39 @@ const bookToken = asyncHandler(async (req, res) => {
 
   const dateKey = getDateKey(reqDateKey);
 
-  // Prevent duplicate active token for the same patient in the same clinic on the same day
+  // Prevent duplicate active token for the same patient on the same day
   const existingActive = await Token.findOne({
-    clinic: clinic._id,
     patient: targetPatientId,
     dateKey,
     status: { $in: ACTIVE_STATUSES },
   });
   if (existingActive) {
     throw new AppError(
-      `Patient already has an active token (#${existingActive.tokenNumber}) for this clinic today`,
+      `Patient already has an active token (#${existingActive.tokenNumber}) for today`,
       409
     );
   }
 
   // Enforce daily token capacity
   const nonCancelledCount = await Token.countDocuments({
-    clinic: clinic._id,
     dateKey,
     status: { $ne: 'cancelled' },
   });
-  if (nonCancelledCount >= clinic.maxDailyTokens) {
-    throw new AppError('Daily token capacity reached for this clinic', 409);
+  if (nonCancelledCount >= clinicConfig.maxDailyTokens) {
+    throw new AppError('Daily token capacity reached for the clinic', 409);
   }
 
-  const tokenNumber = await Counter.getNextSequence(`${clinic._id}:${dateKey}`);
+  const tokenNumber = await Counter.getNextSequence(dateKey);
 
   const token = await Token.create({
-    clinic: clinic._id,
     patient: targetPatientId,
-    doctor: clinic.doctor,
     tokenNumber,
     dateKey,
     priority,
     reason,
   });
 
-  await token.populate([
-    { path: 'clinic', select: 'name code department avgConsultationMinutes' },
-    { path: 'patient', select: 'name email phone' },
-    { path: 'doctor', select: 'name specialization' },
-  ]);
+  await token.populate('patient', 'name email phone');
 
   res.status(201).json({
     success: true,
@@ -108,7 +86,6 @@ const bookToken = asyncHandler(async (req, res) => {
  */
 const getMyTokens = asyncHandler(async (req, res) => {
   const tokens = await Token.find({ patient: req.user._id })
-    .populate('clinic', 'name code department avgConsultationMinutes')
     .populate('doctor', 'name specialization')
     .sort({ createdAt: -1 });
 
@@ -124,10 +101,7 @@ const getMyTokens = asyncHandler(async (req, res) => {
  * Get live queue position and estimated wait time for a token.
  */
 const getTokenPosition = asyncHandler(async (req, res) => {
-  const token = await Token.findById(req.params.id).populate(
-    'clinic',
-    'name code avgConsultationMinutes doctor'
-  );
+  const token = await Token.findById(req.params.id);
   if (!token) {
     throw new AppError('Token not found', 404);
   }
@@ -137,12 +111,6 @@ const getTokenPosition = asyncHandler(async (req, res) => {
     token.patient.toString() !== req.user._id.toString()
   ) {
     throw new AppError('Access denied: you do not own this token', 403);
-  }
-  if (
-    req.user.role === 'doctor' &&
-    token.doctor.toString() !== req.user._id.toString()
-  ) {
-    throw new AppError('Access denied: token belongs to another doctor', 403);
   }
 
   let aheadCount = 0;
@@ -158,7 +126,6 @@ const getTokenPosition = asyncHandler(async (req, res) => {
           };
 
     aheadCount = await Token.countDocuments({
-      clinic: token.clinic._id,
       dateKey: token.dateKey,
       status: 'waiting',
       ...priorityFilter,
@@ -167,7 +134,7 @@ const getTokenPosition = asyncHandler(async (req, res) => {
 
   const estimatedWaitMinutes =
     token.status === 'waiting'
-      ? aheadCount * (token.clinic.avgConsultationMinutes || 10)
+      ? aheadCount * clinicConfig.avgConsultationMinutes
       : 0;
 
   res.status(200).json({
@@ -186,28 +153,22 @@ const getTokenPosition = asyncHandler(async (req, res) => {
 });
 
 /**
- * GET /api/tokens/clinic/:clinicId/queue
- * Doctor (assigned), Receptionist, Admin: view active queue for a clinic.
+ * GET /api/tokens/queue
+ * Doctor or Receptionist: view active queue for the clinic.
  */
-const getClinicQueue = asyncHandler(async (req, res) => {
-  const clinic = await Clinic.findById(req.params.clinicId);
-  if (!clinic) {
-    throw new AppError('Clinic not found', 404);
-  }
-  assertClinicAccess(clinic, req.user);
-
+const getQueue = asyncHandler(async (req, res) => {
   const dateKey = getDateKey(req.query.dateKey);
   const queue = await Token.find({
-    clinic: clinic._id,
     dateKey,
     status: { $in: ACTIVE_STATUSES },
   })
     .populate('patient', 'name phone')
+    .populate('doctor', 'name specialization')
     .sort({ priority: -1, tokenNumber: 1 });
 
   res.status(200).json({
     success: true,
-    clinic: { id: clinic._id, name: clinic.name, code: clinic.code },
+    clinic: clinicConfig.name,
     dateKey,
     count: queue.length,
     data: queue,
@@ -215,30 +176,26 @@ const getClinicQueue = asyncHandler(async (req, res) => {
 });
 
 /**
- * POST /api/tokens/clinic/:clinicId/call-next
- * Doctor (assigned), Receptionist, Admin: call the next waiting patient in queue.
+ * POST /api/tokens/call-next
+ * Doctor or Receptionist: call the next waiting patient in queue.
  */
 const callNextToken = asyncHandler(async (req, res) => {
-  const clinic = await Clinic.findById(req.params.clinicId);
-  if (!clinic) {
-    throw new AppError('Clinic not found', 404);
-  }
-  assertClinicAccess(clinic, req.user);
-
   const dateKey = getDateKey(req.body?.dateKey || req.query.dateKey);
+
+  const updateSet = {
+    status: 'called',
+    calledAt: new Date(),
+  };
+  if (req.user.role === 'doctor') {
+    updateSet.doctor = req.user._id;
+  }
 
   const nextToken = await Token.findOneAndUpdate(
     {
-      clinic: clinic._id,
       dateKey,
       status: 'waiting',
     },
-    {
-      $set: {
-        status: 'called',
-        calledAt: new Date(),
-      },
-    },
+    { $set: updateSet },
     {
       sort: { priority: -1, tokenNumber: 1 },
       new: true,
@@ -258,7 +215,7 @@ const callNextToken = asyncHandler(async (req, res) => {
 
 /**
  * PATCH /api/tokens/:id/status
- * Doctor (assigned), Receptionist, Admin: transition token status.
+ * Doctor or Receptionist: transition token status.
  */
 const updateTokenStatus = asyncHandler(async (req, res) => {
   const { status } = req.body;
@@ -273,9 +230,10 @@ const updateTokenStatus = asyncHandler(async (req, res) => {
 
   if (
     req.user.role === 'doctor' &&
+    token.doctor &&
     token.doctor.toString() !== req.user._id.toString()
   ) {
-    throw new AppError('Access denied: token belongs to another doctor', 403);
+    throw new AppError('Access denied: token is assigned to another doctor', 403);
   }
 
   const allowedNext = VALID_TRANSITIONS[token.status] || [];
@@ -287,6 +245,10 @@ const updateTokenStatus = asyncHandler(async (req, res) => {
   }
 
   token.status = status;
+  if (req.user.role === 'doctor' && !token.doctor) {
+    token.doctor = req.user._id;
+  }
+
   const now = new Date();
   if (status === 'called') token.calledAt = now;
   if (status === 'in-consultation') token.startedAt = now;
@@ -304,7 +266,7 @@ const updateTokenStatus = asyncHandler(async (req, res) => {
 
 /**
  * PATCH /api/tokens/:id/cancel
- * Patient (owner), Receptionist, Admin: cancel a waiting or called token.
+ * Patient (owner) or Receptionist: cancel a waiting or called token.
  */
 const cancelToken = asyncHandler(async (req, res) => {
   const token = await Token.findById(req.params.id);
@@ -341,7 +303,7 @@ module.exports = {
   bookToken,
   getMyTokens,
   getTokenPosition,
-  getClinicQueue,
+  getQueue,
   callNextToken,
   updateTokenStatus,
   cancelToken,

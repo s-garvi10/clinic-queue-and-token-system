@@ -4,8 +4,8 @@ const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 
+const clinicConfig = require('./config/clinic');
 const authRoutes = require('./routes/authRoutes');
-const clinicRoutes = require('./routes/clinicRoutes');
 const tokenRoutes = require('./routes/tokenRoutes');
 const prescriptionRoutes = require('./routes/prescriptionRoutes');
 const analyticsRoutes = require('./routes/analyticsRoutes');
@@ -26,18 +26,24 @@ if (process.env.NODE_ENV !== 'test') {
   app.use(morgan('dev'));
 }
 
-// Health check endpoint
+// Health check & single-clinic info endpoints
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     success: true,
-    message: 'Clinic Queue & Prescription API is running',
+    message: `${clinicConfig.name} API is running`,
     timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/api/clinic', (req, res) => {
+  res.status(200).json({
+    success: true,
+    data: clinicConfig,
   });
 });
 
 // Mount feature routes
 app.use('/api/auth', authRoutes);
-app.use('/api/clinics', clinicRoutes);
 app.use('/api/tokens', tokenRoutes);
 app.use('/api/prescriptions', prescriptionRoutes);
 app.use('/api/analytics', analyticsRoutes);

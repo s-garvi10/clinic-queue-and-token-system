@@ -3,25 +3,38 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Clinic Queue &amp; Prescription System</title>
+  <title>City Care Clinic — Queue &amp; Prescriptions</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <!-- Initial Loading Screen -->
+  <div id="splashLoader" class="splash-loader" aria-live="polite">
+    <div class="splash-card">
+      <div class="spinner" aria-hidden="true"></div>
+      <p class="splash-title">City Care Clinic</p>
+      <p class="splash-sub">Preparing queue &amp; prescription portal...</p>
+    </div>
+  </div>
+
   <header class="topbar">
-    <div>
-      <h1>Clinic Queue &amp; Prescriptions</h1>
+    <div class="brand">
+      <div class="brand-dot" aria-hidden="true"></div>
+      <div>
+        <h1 id="clinicTitle">City Care Clinic</h1>
+        <p id="clinicSubtitle" class="subtitle">Loading clinic info...</p>
+      </div>
     </div>
     <div id="userBadge" class="user-badge hidden">
-      <span id="userInfo"></span>
-      <button id="logoutBtn" class="btn btn-secondary">Logout</button>
+      <span id="userInfo" class="user-pill"></span>
+      <button id="logoutBtn" class="btn btn-secondary" type="button">Logout</button>
     </div>
   </header>
 
   <main class="container">
-    <div id="statusMsg" class="status hidden"></div>
+    <div id="statusMsg" class="status hidden" role="status"></div>
 
     <!-- Auth Section -->
-    <section id="authSection" class="card">
+    <section id="authSection" class="card animate-in">
       <div class="tabs">
         <button id="tabLogin" class="tab active" type="button">Login</button>
         <button id="tabRegister" class="tab" type="button">Register</button>
@@ -42,11 +55,13 @@
             <option value="patient">Patient</option>
             <option value="doctor">Doctor</option>
             <option value="receptionist">Receptionist</option>
-            <option value="admin">Admin</option>
           </select>
         </label>
+        <label id="staffCodeWrap" class="hidden">Staff Authorization Code
+          <input type="password" id="regStaffCode" placeholder="Enter clinic staff code" />
+        </label>
         <label id="specWrap" class="hidden">Specialization
-          <input type="text" id="regSpec" placeholder="e.g. Cardiology" />
+          <input type="text" id="regSpec" placeholder="e.g. General Medicine" />
         </label>
         <button type="submit" class="btn">Register</button>
       </form>
@@ -54,43 +69,19 @@
 
     <!-- Main Dashboard (visible after login) -->
     <div id="dashboard" class="hidden">
-      <!-- Clinics -->
-      <section class="card">
-        <div class="row-between">
-          <h2>Clinics</h2>
-          <button id="refreshClinicsBtn" class="btn btn-secondary" type="button">Refresh</button>
-        </div>
-        <div id="clinicsList" class="list"></div>
-
-        <!-- Admin: Create Clinic -->
-        <form id="createClinicForm" class="form divider hidden">
-          <h3>Create Clinic (Admin)</h3>
-          <div class="grid-2">
-            <label>Name <input type="text" id="clinicName" required placeholder="Heart Care Clinic" /></label>
-            <label>Code <input type="text" id="clinicCode" required placeholder="CARD-01" /></label>
-            <label>Department <input type="text" id="clinicDept" required placeholder="Cardiology" /></label>
-            <label>Doctor ID <input type="text" id="clinicDoctorId" required placeholder="Doctor User _id" /></label>
-          </div>
-          <button type="submit" class="btn">Create Clinic</button>
-        </form>
-      </section>
-
       <!-- Patient Panel -->
-      <section id="patientPanel" class="card hidden">
-        <h2>Patient Actions</h2>
+      <section id="patientPanel" class="card animate-in hidden">
+        <h2>Book a Queue Token</h2>
         <form id="bookTokenForm" class="form">
           <div class="grid-2">
-            <label>Clinic
-              <select id="bookClinicSelect" required></select>
-            </label>
             <label>Priority
               <select id="bookPriority">
                 <option value="normal">Normal</option>
                 <option value="urgent">Urgent</option>
               </select>
             </label>
+            <label>Reason <input type="text" id="bookReason" placeholder="Routine checkup" /></label>
           </div>
-          <label>Reason <input type="text" id="bookReason" placeholder="Routine checkup" /></label>
           <button type="submit" class="btn">Book Token</button>
         </form>
 
@@ -111,13 +102,14 @@
         </div>
       </section>
 
-      <!-- Staff (Doctor / Receptionist / Admin) Queue Panel -->
-      <section id="staffPanel" class="card hidden">
-        <h2>Clinic Queue Management</h2>
-        <div class="row">
-          <select id="queueClinicSelect"></select>
-          <button id="loadQueueBtn" class="btn btn-secondary" type="button">Load Queue</button>
-          <button id="callNextBtn" class="btn" type="button">Call Next</button>
+      <!-- Staff (Doctor / Receptionist) Queue Panel -->
+      <section id="staffPanel" class="card animate-in hidden">
+        <div class="row-between">
+          <h2>Clinic Queue</h2>
+          <div class="row">
+            <button id="loadQueueBtn" class="btn btn-secondary" type="button">Refresh Queue</button>
+            <button id="callNextBtn" class="btn" type="button">Call Next</button>
+          </div>
         </div>
         <div id="queueList" class="list"></div>
 
@@ -126,24 +118,24 @@
           <h3>Issue Prescription (Doctor)</h3>
           <div class="grid-2">
             <label>Token ID <input type="text" id="presTokenId" required placeholder="In-consultation Token _id" /></label>
-            <label>Diagnosis <input type="text" id="presDiagnosis" required placeholder="Mild Hypertension" /></label>
-            <label>Medicine Name <input type="text" id="presMedName" required placeholder="Amlodipine" /></label>
-            <label>Dosage <input type="text" id="presMedDosage" required placeholder="5mg" /></label>
-            <label>Frequency <input type="text" id="presMedFreq" required placeholder="Once daily" /></label>
-            <label>Duration (Days) <input type="number" id="presMedDays" required min="1" value="7" /></label>
+            <label>Diagnosis <input type="text" id="presDiagnosis" required placeholder="Viral Fever" /></label>
+            <label>Medicine Name <input type="text" id="presMedName" required placeholder="Paracetamol" /></label>
+            <label>Dosage <input type="text" id="presMedDosage" required placeholder="500mg" /></label>
+            <label>Frequency <input type="text" id="presMedFreq" required placeholder="Twice daily" /></label>
+            <label>Duration (Days) <input type="number" id="presMedDays" required min="1" value="5" /></label>
           </div>
-          <label>Notes <input type="text" id="presNotes" placeholder="After breakfast" /></label>
+          <label>Notes <input type="text" id="presNotes" placeholder="After meals" /></label>
           <button type="submit" class="btn">Create Prescription</button>
         </form>
       </section>
 
-      <!-- Admin Analytics Panel -->
-      <section id="adminPanel" class="card hidden">
+      <!-- Staff Analytics Panel -->
+      <section id="analyticsPanel" class="card animate-in hidden">
         <div class="row-between">
-          <h2>Analytics (Admin)</h2>
+          <h2>Clinic Analytics</h2>
           <button id="loadAnalyticsBtn" class="btn btn-secondary" type="button">Load Analytics</button>
         </div>
-        <pre id="analyticsOut" class="code-box">Click "Load Analytics" to view daily trends &amp; doctor workload.</pre>
+        <pre id="analyticsOut" class="code-box">Click "Load Analytics" to view clinic summary &amp; daily trends.</pre>
       </section>
     </div>
   </main>

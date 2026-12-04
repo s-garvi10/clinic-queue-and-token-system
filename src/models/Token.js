@@ -13,11 +13,6 @@ const TOKEN_PRIORITIES = ['normal', 'urgent'];
 
 const tokenSchema = new mongoose.Schema(
   {
-    clinic: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Clinic',
-      required: [true, 'Clinic is required'],
-    },
     patient: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -26,7 +21,7 @@ const tokenSchema = new mongoose.Schema(
     doctor: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: [true, 'Doctor is required'],
+      default: null,
     },
     tokenNumber: {
       type: Number,
@@ -70,8 +65,8 @@ const tokenSchema = new mongoose.Schema(
   }
 );
 
-tokenSchema.index({ clinic: 1, dateKey: 1, tokenNumber: 1 }, { unique: true });
-tokenSchema.index({ clinic: 1, dateKey: 1, status: 1, priority: -1, tokenNumber: 1 });
+tokenSchema.index({ dateKey: 1, tokenNumber: 1 }, { unique: true });
+tokenSchema.index({ dateKey: 1, status: 1, priority: -1, tokenNumber: 1 });
 tokenSchema.index({ patient: 1, createdAt: -1 });
 tokenSchema.index({ doctor: 1, dateKey: 1, status: 1 });
 

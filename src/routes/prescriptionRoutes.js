@@ -15,7 +15,7 @@ router.use(protect);
 router.post('/', authorize('doctor'), createPrescription);
 router.get('/my', authorize('patient'), getMyPrescriptions);
 router.get('/doctor', authorize('doctor'), getDoctorPrescriptions);
-router.get('/patient/:patientId', authorize('patient', 'doctor', 'admin'), getPatientHistory);
-router.get('/:id', authorize('patient', 'doctor', 'admin'), getPrescriptionById);
+router.get('/patient/:patientId', authorize('patient', 'doctor'), getPatientHistory);
+router.get('/:id', authorize('patient', 'doctor'), getPrescriptionById);
 
 module.exports = router;

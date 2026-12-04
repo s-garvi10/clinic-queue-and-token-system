@@ -3,7 +3,7 @@ const API = '/api';
 const state = {
   token: localStorage.getItem('accessToken') || null,
   user: JSON.parse(localStorage.getItem('user') || 'null'),
-  clinics: [],
+  statusTimer: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -13,6 +13,24 @@ function showStatus(msg, isError = false) {
   el.textContent = msg;
   el.className = isError ? 'status error' : 'status';
   el.classList.remove('hidden');
+
+  if (state.statusTimer) clearTimeout(state.statusTimer);
+  state.statusTimer = setTimeout(() => {
+    el.classList.add('hidden');
+  }, 4500);
+}
+
+async function withLoading(btn, task) {
+  if (!btn) return task();
+  const prevText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Please wait...';
+  try {
+    return await task();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prevText;
+  }
 }
 
 async function apiFetch(path, options = {}) {
@@ -26,6 +44,17 @@ async function apiFetch(path, options = {}) {
     throw new Error(data.message || 'Request failed');
   }
   return data;
+}
+
+async function loadClinicInfo() {
+  try {
+    const res = await apiFetch('/clinic');
+    const c = res.data;
+    $('clinicTitle').textContent = `${c.name} (${c.code})`;
+    $('clinicSubtitle').textContent = `${c.department} — ${c.address}`;
+  } catch {
+    $('clinicSubtitle').textContent = 'Queue & Prescription System';
+  }
 }
 
 function setAuth(user, accessToken) {
@@ -50,96 +79,73 @@ function renderAuthView() {
   if (!loggedIn) return;
 
   const { name, role, id } = state.user;
-  $('userInfo').textContent = `${name} (${role}) — ID: ${id}`;
+  $('userInfo').textContent = `${name} • ${role} • ${id.slice(-6)}`;
 
-  $('createClinicForm').classList.toggle('hidden', role !== 'admin');
+  const isStaff = ['doctor', 'receptionist'].includes(role);
   $('patientPanel').classList.toggle('hidden', role !== 'patient');
-  $('staffPanel').classList.toggle(
-    'hidden',
-    !['doctor', 'receptionist', 'admin'].includes(role)
-  );
+  $('staffPanel').classList.toggle('hidden', !isStaff);
   $('prescribeForm').classList.toggle('hidden', role !== 'doctor');
-  $('adminPanel').classList.toggle('hidden', role !== 'admin');
+  $('analyticsPanel').classList.toggle('hidden', !isStaff);
 
-  loadClinics();
   if (role === 'patient') {
     loadMyTokens();
     loadMyPrescriptions();
+  } else if (isStaff) {
+    loadQueue();
   }
 }
 
-async function loadClinics() {
-  try {
-    const res = await apiFetch('/clinics');
-    state.clinics = res.data || [];
-    const list = $('clinicsList');
-    const bookSelect = $('bookClinicSelect');
-    const queueSelect = $('queueClinicSelect');
-
-    list.innerHTML = state.clinics.length
-      ? ''
-      : '<p class="subtitle">No active clinics yet.</p>';
-    bookSelect.innerHTML = '';
-    queueSelect.innerHTML = '';
-
-    state.clinics.forEach((c) => {
-      const div = document.createElement('div');
-      div.className = 'item';
-      div.innerHTML = `<div><strong>${c.name}</strong> (${c.code}) — ${c.department}<br><span class="subtitle">Doctor: ${c.doctor?.name || 'N/A'} | ID: ${c._id}</span></div>`;
-      list.appendChild(div);
-
-      const opt1 = new Option(`${c.name} (${c.code})`, c._id);
-      const opt2 = new Option(`${c.name} (${c.code})`, c._id);
-      bookSelect.add(opt1);
-      queueSelect.add(opt2);
-    });
-  } catch (err) {
-    showStatus(err.message, true);
-  }
+function statusBadge(status) {
+  return `<span class="badge badge-${status}">${status}</span>`;
 }
 
 async function loadMyTokens() {
   try {
     const res = await apiFetch('/tokens/my');
     const list = $('myTokensList');
-    list.innerHTML = res.data.length ? '' : '<p class="subtitle">No tokens booked.</p>';
+    list.innerHTML = res.data.length ? '' : '<p class="subtitle">No tokens booked yet.</p>';
     res.data.forEach((t) => {
       const div = document.createElement('div');
       div.className = 'item';
+      const urgentTag = t.priority === 'urgent' ? ' <span class="badge badge-urgent">urgent</span>' : '';
       const info = document.createElement('div');
-      info.innerHTML = `<strong>Token #${t.tokenNumber}</strong> [${t.status}] (${t.priority}) — ${t.clinic?.name || ''}<br><span class="subtitle">${t.dateKey} | ID: ${t._id}</span>`;
+      info.innerHTML = `<strong>Token #${t.tokenNumber}</strong> ${statusBadge(t.status)}${urgentTag}<br><span class="subtitle">${t.dateKey} • ID: ${t._id}</span>`;
 
       const actions = document.createElement('div');
       actions.className = 'row';
       if (t.status === 'waiting') {
         const posBtn = document.createElement('button');
         posBtn.className = 'btn btn-secondary';
+        posBtn.type = 'button';
         posBtn.textContent = 'Position';
-        posBtn.onclick = async () => {
-          try {
-            const p = await apiFetch(`/tokens/${t._id}/position`);
-            showStatus(
-              `Token #${t.tokenNumber}: Position ${p.data.positionInQueue}, Ahead: ${p.data.patientsAhead}, Est. Wait: ${p.data.estimatedWaitMinutes} mins`
-            );
-          } catch (e) {
-            showStatus(e.message, true);
-          }
-        };
+        posBtn.onclick = () =>
+          withLoading(posBtn, async () => {
+            try {
+              const p = await apiFetch(`/tokens/${t._id}/position`);
+              showStatus(
+                `Token #${t.tokenNumber}: Position ${p.data.positionInQueue}, Ahead: ${p.data.patientsAhead}, Est. Wait: ${p.data.estimatedWaitMinutes} mins`
+              );
+            } catch (e) {
+              showStatus(e.message, true);
+            }
+          });
         actions.appendChild(posBtn);
       }
       if (['waiting', 'called'].includes(t.status)) {
         const cancelBtn = document.createElement('button');
         cancelBtn.className = 'btn btn-danger';
+        cancelBtn.type = 'button';
         cancelBtn.textContent = 'Cancel';
-        cancelBtn.onclick = async () => {
-          try {
-            await apiFetch(`/tokens/${t._id}/cancel`, { method: 'PATCH' });
-            showStatus(`Token #${t.tokenNumber} cancelled`);
-            loadMyTokens();
-          } catch (e) {
-            showStatus(e.message, true);
-          }
-        };
+        cancelBtn.onclick = () =>
+          withLoading(cancelBtn, async () => {
+            try {
+              await apiFetch(`/tokens/${t._id}/cancel`, { method: 'PATCH' });
+              showStatus(`Token #${t.tokenNumber} cancelled`);
+              loadMyTokens();
+            } catch (e) {
+              showStatus(e.message, true);
+            }
+          });
         actions.appendChild(cancelBtn);
       }
       div.append(info, actions);
@@ -168,32 +174,35 @@ async function loadMyPrescriptions() {
 }
 
 async function loadQueue() {
-  const clinicId = $('queueClinicSelect').value;
-  if (!clinicId) return;
   try {
-    const res = await apiFetch(`/tokens/clinic/${clinicId}/queue`);
+    const res = await apiFetch('/tokens/queue');
     const list = $('queueList');
     list.innerHTML = res.data.length ? '' : '<p class="subtitle">Queue is empty.</p>';
     res.data.forEach((t) => {
       const div = document.createElement('div');
       div.className = 'item';
+      const urgentTag = t.priority === 'urgent' ? ' <span class="badge badge-urgent">urgent</span>' : '';
       const info = document.createElement('div');
-      info.innerHTML = `<strong>#${t.tokenNumber}</strong> (${t.priority}) — ${t.patient?.name || 'Patient'} [${t.status}]<br><span class="subtitle">Token ID: ${t._id}</span>`;
+      info.innerHTML = `<strong>#${t.tokenNumber}</strong> — ${t.patient?.name || 'Patient'} ${statusBadge(t.status)}${urgentTag}<br><span class="subtitle">Token ID: ${t._id}</span>`;
 
       const actions = document.createElement('div');
       actions.className = 'row';
       if (t.status === 'called') {
         const startBtn = document.createElement('button');
         startBtn.className = 'btn';
+        startBtn.type = 'button';
         startBtn.textContent = 'Start Consult';
-        startBtn.onclick = () => changeTokenStatus(t._id, 'in-consultation');
+        startBtn.onclick = () =>
+          withLoading(startBtn, () => changeTokenStatus(t._id, 'in-consultation'));
         actions.appendChild(startBtn);
       }
       if (t.status === 'in-consultation') {
         const doneBtn = document.createElement('button');
         doneBtn.className = 'btn btn-secondary';
+        doneBtn.type = 'button';
         doneBtn.textContent = 'Complete';
-        doneBtn.onclick = () => changeTokenStatus(t._id, 'completed');
+        doneBtn.onclick = () =>
+          withLoading(doneBtn, () => changeTokenStatus(t._id, 'completed'));
         actions.appendChild(doneBtn);
       }
       div.append(info, actions);
@@ -236,44 +245,55 @@ $('tabRegister').onclick = () => {
 };
 
 $('regRole').onchange = (e) => {
-  $('specWrap').classList.toggle('hidden', e.target.value !== 'doctor');
+  const role = e.target.value;
+  const isStaffRole = role === 'doctor' || role === 'receptionist';
+  $('staffCodeWrap').classList.toggle('hidden', !isStaffRole);
+  $('regStaffCode').required = isStaffRole;
+  $('specWrap').classList.toggle('hidden', role !== 'doctor');
 };
 
-$('loginForm').onsubmit = async (e) => {
+$('loginForm').onsubmit = (e) => {
   e.preventDefault();
-  try {
-    const res = await apiFetch('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({
-        email: $('loginEmail').value,
-        password: $('loginPassword').value,
-      }),
-    });
-    setAuth(res.data.user, res.data.accessToken);
-    showStatus('Logged in successfully');
-  } catch (err) {
-    showStatus(err.message, true);
-  }
+  const btn = e.target.querySelector('button[type="submit"]');
+  withLoading(btn, async () => {
+    try {
+      const res = await apiFetch('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: $('loginEmail').value,
+          password: $('loginPassword').value,
+        }),
+      });
+      setAuth(res.data.user, res.data.accessToken);
+      showStatus('Logged in successfully');
+    } catch (err) {
+      showStatus(err.message, true);
+    }
+  });
 };
 
-$('registerForm').onsubmit = async (e) => {
+$('registerForm').onsubmit = (e) => {
   e.preventDefault();
-  try {
-    const res = await apiFetch('/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: $('regName').value,
-        email: $('regEmail').value,
-        password: $('regPassword').value,
-        role: $('regRole').value,
-        specialization: $('regSpec').value || undefined,
-      }),
-    });
-    setAuth(res.data.user, res.data.accessToken);
-    showStatus('Registered and logged in');
-  } catch (err) {
-    showStatus(err.message, true);
-  }
+  const btn = e.target.querySelector('button[type="submit"]');
+  withLoading(btn, async () => {
+    try {
+      const res = await apiFetch('/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: $('regName').value,
+          email: $('regEmail').value,
+          password: $('regPassword').value,
+          role: $('regRole').value,
+          staffCode: $('regStaffCode').value || undefined,
+          specialization: $('regSpec').value || undefined,
+        }),
+      });
+      setAuth(res.data.user, res.data.accessToken);
+      showStatus('Registered and logged in');
+    } catch (err) {
+      showStatus(err.message, true);
+    }
+  });
 };
 
 $('logoutBtn').onclick = async () => {
@@ -286,105 +306,101 @@ $('logoutBtn').onclick = async () => {
   showStatus('Logged out');
 };
 
-$('refreshClinicsBtn').onclick = loadClinics;
-$('refreshMyTokensBtn').onclick = loadMyTokens;
-$('refreshMyPresBtn').onclick = loadMyPrescriptions;
-$('loadQueueBtn').onclick = loadQueue;
+$('refreshMyTokensBtn').onclick = () => withLoading($('refreshMyTokensBtn'), loadMyTokens);
+$('refreshMyPresBtn').onclick = () => withLoading($('refreshMyPresBtn'), loadMyPrescriptions);
+$('loadQueueBtn').onclick = () => withLoading($('loadQueueBtn'), loadQueue);
 
-$('createClinicForm').onsubmit = async (e) => {
+$('bookTokenForm').onsubmit = (e) => {
   e.preventDefault();
-  try {
-    await apiFetch('/clinics', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: $('clinicName').value,
-        code: $('clinicCode').value,
-        department: $('clinicDept').value,
-        doctorId: $('clinicDoctorId').value,
-      }),
-    });
-    showStatus('Clinic created');
-    e.target.reset();
-    loadClinics();
-  } catch (err) {
-    showStatus(err.message, true);
-  }
+  const btn = e.target.querySelector('button[type="submit"]');
+  withLoading(btn, async () => {
+    try {
+      const res = await apiFetch('/tokens', {
+        method: 'POST',
+        body: JSON.stringify({
+          priority: $('bookPriority').value,
+          reason: $('bookReason').value,
+        }),
+      });
+      showStatus(`Booked Token #${res.data.tokenNumber}`);
+      e.target.reset();
+      loadMyTokens();
+    } catch (err) {
+      showStatus(err.message, true);
+    }
+  });
 };
 
-$('bookTokenForm').onsubmit = async (e) => {
+$('callNextBtn').onclick = () =>
+  withLoading($('callNextBtn'), async () => {
+    try {
+      const res = await apiFetch('/tokens/call-next', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      showStatus(res.message);
+      loadQueue();
+    } catch (err) {
+      showStatus(err.message, true);
+    }
+  });
+
+$('prescribeForm').onsubmit = (e) => {
   e.preventDefault();
-  try {
-    const res = await apiFetch('/tokens', {
-      method: 'POST',
-      body: JSON.stringify({
-        clinicId: $('bookClinicSelect').value,
-        priority: $('bookPriority').value,
-        reason: $('bookReason').value,
-      }),
-    });
-    showStatus(`Booked Token #${res.data.tokenNumber}`);
-    loadMyTokens();
-  } catch (err) {
-    showStatus(err.message, true);
-  }
+  const btn = e.target.querySelector('button[type="submit"]');
+  withLoading(btn, async () => {
+    try {
+      await apiFetch('/prescriptions', {
+        method: 'POST',
+        body: JSON.stringify({
+          tokenId: $('presTokenId').value,
+          diagnosis: $('presDiagnosis').value,
+          medicines: [
+            {
+              name: $('presMedName').value,
+              dosage: $('presMedDosage').value,
+              frequency: $('presMedFreq').value,
+              durationDays: Number($('presMedDays').value),
+            },
+          ],
+          notes: $('presNotes').value,
+        }),
+      });
+      showStatus('Prescription created and token completed');
+      e.target.reset();
+      loadQueue();
+    } catch (err) {
+      showStatus(err.message, true);
+    }
+  });
 };
 
-$('callNextBtn').onclick = async () => {
-  const clinicId = $('queueClinicSelect').value;
-  if (!clinicId) return;
-  try {
-    const res = await apiFetch(`/tokens/clinic/${clinicId}/call-next`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
-    showStatus(res.message);
-    loadQueue();
-  } catch (err) {
-    showStatus(err.message, true);
-  }
-};
+$('loadAnalyticsBtn').onclick = () =>
+  withLoading($('loadAnalyticsBtn'), async () => {
+    try {
+      const [summary, trends] = await Promise.all([
+        apiFetch('/analytics/summary'),
+        apiFetch('/analytics/daily-trends'),
+      ]);
+      $('analyticsOut').textContent = JSON.stringify(
+        { summary: summary.data, dailyTrends: trends.data },
+        null,
+        2
+      );
+    } catch (err) {
+      showStatus(err.message, true);
+    }
+  });
 
-$('prescribeForm').onsubmit = async (e) => {
-  e.preventDefault();
-  try {
-    await apiFetch('/prescriptions', {
-      method: 'POST',
-      body: JSON.stringify({
-        tokenId: $('presTokenId').value,
-        diagnosis: $('presDiagnosis').value,
-        medicines: [
-          {
-            name: $('presMedName').value,
-            dosage: $('presMedDosage').value,
-            frequency: $('presMedFreq').value,
-            durationDays: Number($('presMedDays').value),
-          },
-        ],
-        notes: $('presNotes').value,
-      }),
-    });
-    showStatus('Prescription created and token completed');
-    e.target.reset();
-    loadQueue();
-  } catch (err) {
-    showStatus(err.message, true);
-  }
-};
+// Boot sequence with smooth splash fade-out
+async function init() {
+  const minDelay = new Promise((r) => setTimeout(r, 400));
+  await Promise.all([loadClinicInfo(), minDelay]);
+  renderAuthView();
 
-$('loadAnalyticsBtn').onclick = async () => {
-  try {
-    const [trends, workload] = await Promise.all([
-      apiFetch('/analytics/daily-trends'),
-      apiFetch('/analytics/doctor-workload'),
-    ]);
-    $('analyticsOut').textContent = JSON.stringify(
-      { dailyTrends: trends.data, doctorWorkload: workload.data },
-      null,
-      2
-    );
-  } catch (err) {
-    showStatus(err.message, true);
-  }
-};
+  const splash = $('splashLoader');
+  splash.classList.add('fade-out');
+  setTimeout(() => splash.classList.add('hidden'), 350);
+}
 
-renderAuthView();
+init();

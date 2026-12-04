@@ -23,16 +23,38 @@ function sanitizeUser(user) {
 
 /**
  * POST /api/auth/register
- * Register a new user (patient, doctor, receptionist, or admin).
+ * Register a new user (patient is public; doctor & receptionist require staffCode).
  */
 const register = asyncHandler(async (req, res) => {
-  const { name, email, password, role = 'patient', phone, specialization } = req.body;
+  const {
+    name,
+    email,
+    password,
+    role = 'patient',
+    phone,
+    specialization,
+    staffCode,
+  } = req.body;
 
   if (!name || !email || !password) {
     throw new AppError('Name, email, and password are required', 400);
   }
   if (!USER_ROLES.includes(role)) {
     throw new AppError(`Invalid role. Allowed: ${USER_ROLES.join(', ')}`, 400);
+  }
+
+  if (role === 'doctor' || role === 'receptionist') {
+    const expectedCode =
+      role === 'doctor'
+        ? process.env.DOCTOR_REG_CODE
+        : process.env.RECEPTIONIST_REG_CODE;
+
+    if (!expectedCode || staffCode !== expectedCode) {
+      throw new AppError(
+        `Invalid or missing staff authorization code for role '${role}'`,
+        403
+      );
+    }
   }
 
   const existing = await User.findOne({ email: email.toLowerCase() });
@@ -181,23 +203,6 @@ const updateProfile = asyncHandler(async (req, res) => {
   });
 });
 
-/**
- * GET /api/auth/users
- * Admin-only: list users with optional role filter.
- */
-const listUsers = asyncHandler(async (req, res) => {
-  const filter = {};
-  if (req.query.role) {
-    filter.role = req.query.role;
-  }
-  const users = await User.find(filter).sort({ createdAt: -1 });
-  res.status(200).json({
-    success: true,
-    count: users.length,
-    data: users.map(sanitizeUser),
-  });
-});
-
 module.exports = {
   register,
   login,
@@ -205,5 +210,4 @@ module.exports = {
   logout,
   getProfile,
   updateProfile,
-  listUsers,
 };

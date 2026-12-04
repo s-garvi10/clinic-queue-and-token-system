@@ -38,11 +38,6 @@ const prescriptionSchema = new mongoose.Schema(
       required: [true, 'Token reference is required'],
       unique: true,
     },
-    clinic: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Clinic',
-      required: [true, 'Clinic reference is required'],
-    },
     doctor: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -86,6 +81,5 @@ const prescriptionSchema = new mongoose.Schema(
 
 prescriptionSchema.index({ patient: 1, createdAt: -1 });
 prescriptionSchema.index({ doctor: 1, createdAt: -1 });
-prescriptionSchema.index({ clinic: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Prescription', prescriptionSchema);

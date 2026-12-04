@@ -6,9 +6,8 @@ const {
   logout,
   getProfile,
   updateProfile,
-  listUsers,
 } = require('../controllers/authController');
-const { protect, authorize } = require('../middleware/auth');
+const { protect } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -19,7 +18,5 @@ router.post('/refresh', refresh);
 router.post('/logout', protect, logout);
 router.get('/profile', protect, getProfile);
 router.put('/profile', protect, updateProfile);
-
-router.get('/users', protect, authorize('admin'), listUsers);
 
 module.exports = router;

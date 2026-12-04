@@ -22,8 +22,8 @@ const createPrescription = asyncHandler(async (req, res) => {
     throw new AppError('Token not found', 404);
   }
 
-  // Ownership check: only the assigned doctor can prescribe for this token
-  if (token.doctor.toString() !== req.user._id.toString()) {
+  // Ownership check: if a doctor is already assigned to the token, it must be this doctor
+  if (token.doctor && token.doctor.toString() !== req.user._id.toString()) {
     throw new AppError(
       'Access denied: only the assigned doctor can issue a prescription for this token',
       403
@@ -44,7 +44,6 @@ const createPrescription = asyncHandler(async (req, res) => {
 
   const prescription = await Prescription.create({
     token: token._id,
-    clinic: token.clinic,
     doctor: req.user._id,
     patient: token.patient,
     diagnosis,
@@ -54,14 +53,16 @@ const createPrescription = asyncHandler(async (req, res) => {
     followUpDate,
   });
 
+  if (!token.doctor) {
+    token.doctor = req.user._id;
+  }
   if (token.status === 'in-consultation') {
     token.status = 'completed';
     token.completedAt = new Date();
-    await token.save();
   }
+  await token.save();
 
   await prescription.populate([
-    { path: 'clinic', select: 'name code department' },
     { path: 'doctor', select: 'name specialization' },
     { path: 'patient', select: 'name email phone' },
   ]);
@@ -79,7 +80,6 @@ const createPrescription = asyncHandler(async (req, res) => {
  */
 const getMyPrescriptions = asyncHandler(async (req, res) => {
   const prescriptions = await Prescription.find({ patient: req.user._id })
-    .populate('clinic', 'name code department')
     .populate('doctor', 'name specialization')
     .sort({ createdAt: -1 });
 
@@ -96,7 +96,6 @@ const getMyPrescriptions = asyncHandler(async (req, res) => {
  */
 const getDoctorPrescriptions = asyncHandler(async (req, res) => {
   const prescriptions = await Prescription.find({ doctor: req.user._id })
-    .populate('clinic', 'name code department')
     .populate('patient', 'name email phone')
     .sort({ createdAt: -1 });
 
@@ -109,7 +108,7 @@ const getDoctorPrescriptions = asyncHandler(async (req, res) => {
 
 /**
  * GET /api/prescriptions/patient/:patientId
- * Doctor, Admin, or the Patient themselves: view prescription history for a patient.
+ * Doctor or the Patient themselves: view prescription history for a patient.
  */
 const getPatientHistory = asyncHandler(async (req, res) => {
   const { patientId } = req.params;
@@ -119,7 +118,6 @@ const getPatientHistory = asyncHandler(async (req, res) => {
   }
 
   const prescriptions = await Prescription.find({ patient: patientId })
-    .populate('clinic', 'name code department')
     .populate('doctor', 'name specialization')
     .sort({ createdAt: -1 });
 
@@ -136,7 +134,6 @@ const getPatientHistory = asyncHandler(async (req, res) => {
  */
 const getPrescriptionById = asyncHandler(async (req, res) => {
   const prescription = await Prescription.findById(req.params.id)
-    .populate('clinic', 'name code department')
     .populate('doctor', 'name specialization')
     .populate('patient', 'name email phone');
 
@@ -150,9 +147,8 @@ const getPrescriptionById = asyncHandler(async (req, res) => {
   const isDoctorOwner =
     req.user.role === 'doctor' &&
     prescription.doctor._id.toString() === req.user._id.toString();
-  const isAdmin = req.user.role === 'admin';
 
-  if (!isPatientOwner && !isDoctorOwner && !isAdmin) {
+  if (!isPatientOwner && !isDoctorOwner) {
     throw new AppError('Access denied: you do not have permission to view this prescription', 403);
   }
 

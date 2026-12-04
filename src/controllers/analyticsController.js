@@ -1,32 +1,13 @@
-const mongoose = require('mongoose');
+const clinicConfig = require('../config/clinic');
 const Token = require('../models/Token');
-const Clinic = require('../models/Clinic');
-const { AppError } = require('../middleware/errorHandler');
 const asyncHandler = require('../utils/asyncHandler');
 
 /**
- * GET /api/analytics/clinic/:clinicId/summary
- * Admin or assigned Doctor: aggregated token counts and average wait/consultation times.
+ * GET /api/analytics/summary
+ * Doctor or Receptionist: aggregated token counts and average wait/consultation times for the clinic.
  */
 const getClinicSummary = asyncHandler(async (req, res) => {
-  const { clinicId } = req.params;
-  if (!mongoose.Types.ObjectId.isValid(clinicId)) {
-    throw new AppError('Invalid clinicId', 400);
-  }
-
-  const clinic = await Clinic.findById(clinicId);
-  if (!clinic) {
-    throw new AppError('Clinic not found', 404);
-  }
-
-  if (
-    req.user.role === 'doctor' &&
-    clinic.doctor.toString() !== req.user._id.toString()
-  ) {
-    throw new AppError('Access denied: you are not assigned to this clinic', 403);
-  }
-
-  const matchStage = { clinic: new mongoose.Types.ObjectId(clinicId) };
+  const matchStage = {};
   if (req.query.dateKey) {
     matchStage.dateKey = req.query.dateKey;
   }
@@ -93,7 +74,11 @@ const getClinicSummary = asyncHandler(async (req, res) => {
   res.status(200).json({
     success: true,
     data: {
-      clinic: { id: clinic._id, name: clinic.name, code: clinic.code },
+      clinic: {
+        name: clinicConfig.name,
+        code: clinicConfig.code,
+        department: clinicConfig.department,
+      },
       totalTokens: timings.totalTokens,
       avgWaitMinutes: Number((timings.avgWaitMinutes || 0).toFixed(2)),
       avgConsultationMinutes: Number((timings.avgConsultationMinutes || 0).toFixed(2)),
@@ -104,19 +89,10 @@ const getClinicSummary = asyncHandler(async (req, res) => {
 
 /**
  * GET /api/analytics/daily-trends
- * Admin-only: daily token volume and status breakdown across clinics.
+ * Doctor or Receptionist: daily token volume and status breakdown.
  */
 const getDailyTrends = asyncHandler(async (req, res) => {
-  const matchStage = {};
-  if (req.query.clinicId) {
-    if (!mongoose.Types.ObjectId.isValid(req.query.clinicId)) {
-      throw new AppError('Invalid clinicId', 400);
-    }
-    matchStage.clinic = new mongoose.Types.ObjectId(req.query.clinicId);
-  }
-
   const trends = await Token.aggregate([
-    { $match: matchStage },
     {
       $group: {
         _id: '$dateKey',
@@ -155,10 +131,11 @@ const getDailyTrends = asyncHandler(async (req, res) => {
 
 /**
  * GET /api/analytics/doctor-workload
- * Admin-only: aggregated token & completion metrics per doctor.
+ * Doctor: aggregated token & completion metrics per doctor in the clinic.
  */
 const getDoctorWorkload = asyncHandler(async (req, res) => {
   const workload = await Token.aggregate([
+    { $match: { doctor: { $ne: null } } },
     {
       $group: {
         _id: '$doctor',
