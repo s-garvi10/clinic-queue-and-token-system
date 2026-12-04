@@ -89,7 +89,7 @@ NODE_ENV=development
 MONGO_URI=mongodb://127.0.0.1:27017/clinic_queue_db
 JWT_ACCESS_SECRET=replace_with_strong_access_secret_min_32_chars
 JWT_REFRESH_SECRET=replace_with_strong_refresh_secret_min_32_chars
-//staff code for doctor and receptionists
+//add staff code for doctor and receptionists (for authentication and authorisation purposes)
 JWT_ACCESS_EXPIRES_IN=15m
 JWT_REFRESH_EXPIRES_IN=7d
 CORS_ORIGIN=*
