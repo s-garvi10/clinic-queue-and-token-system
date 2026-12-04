@@ -1,493 +1,386 @@
-# Clinic Queue API
-
-A backend for small clinics to handle patient tokens, the waiting queue and prescriptions.
-
-Where things stand: project setup, config, middleware and the error handler are done and working. Models, controllers and the feature routes are next, so right now only `GET /api/health` responds. The endpoints in section E are the planned API. Delete this paragraph once everything is built.
+# Smart Clinic Queue, Token Management & Digital Prescription API
 
 ---
 
 ## A. Problem Statement
 
-Most neighbourhood clinics still run on paper slips. A patient walks in, gets a number scribbled on a chit, and then sits in the waiting room with no idea whether they are third in line or thirtieth. Receptionists keep the order in a notebook, doctors write prescriptions by hand that are hard to read and easy to lose, and nobody keeps a proper record of past visits.
+### Problem Definition
+Outpatient clinics and polyclinics frequently rely on manual paper slips, physical waiting-room registers, and uncoordinated verbal callouts to manage patient queues. This leads to:
+- **Zero visibility into queue position or wait time**, forcing patients to crowd waiting areas for hours.
+- **No atomic token numbering**, causing duplicate or skipped numbers when multiple reception desks operate concurrently.
+- **Fragmented prescription records**, where paper prescriptions are easily lost and doctors lack quick access to a patient's historical visits.
+- **Lack of operational analytics**, leaving clinic administrators unable to measure average wait times, consultation durations, no-show rates, or doctor workload.
 
-The people affected are patients (a lot of them elderly, or parents with sick kids who can't wait for hours), the receptionist who has to answer "how long will it take?" all day, the doctors, and the clinic owner who has no numbers on how busy the clinic actually is.
+### Target Users & Real-World Use Case
+- **Target Users:** Outpatient clinics, specialty departments (Cardiology, Dermatology, General Medicine), hospital reception desks, doctors, clinic administrators, and patients.
+- **Real-World Use Case:** A patient registers online, browses active clinics, books a queue token for the day, and tracks their live position and estimated wait time from their phone. A receptionist or doctor calls the next patient in priority order (`urgent` before `normal`), transitions the token through consultation states, and issues a structured digital prescription linked to that visit—automatically archiving it into the patient's medical history while feeding real-time analytics to clinic administrators.
 
-This app replaces the paper chit and handwritten slip. A patient can book a token, see how many people are ahead of them, and later find their prescriptions in one place. The clinic gets an ordered queue and some basic numbers about waiting times and busy hours.
+### Why This Application Is Needed
+Digitizing the token lifecycle and prescription workflow eliminates waiting-room bottlenecks, enforces strict medical data privacy via Role-Based Access Control (RBAC) and ownership checks, guarantees race-free token sequencing under concurrent bookings, and provides actionable MongoDB aggregation metrics for clinic capacity planning.
 
-## B. Solution and Technology Stack
+---
 
-### What it does
+## B. Solution & Technology Stack
 
-- Token booking per doctor per day. Numbers start from 1 each day for every doctor.
-- A patient can hold only one active token per day.
-- Booking is only allowed during clinic hours.
-- Patients can check their position in the queue and an estimated wait (people ahead x average consult time).
-- Receptionists can book walk-ins and cancel or skip tokens.
-- Doctors call the next patient, complete or skip tokens, and write prescriptions against the token.
-- Patients can see their own prescription history.
-- Admin creates doctor and receptionist accounts and sets clinic details.
-- Analytics for average wait time, peak hours and most common diagnoses.
-- Login with JWT access and refresh tokens, and role based access on every route.
+### Proposed Solution
+A RESTful backend API built with **Node.js**, **Express.js**, and **MongoDB (Mongoose)** following a clean **Model-View-Controller (MVC)** architecture. The system models `User`, `Clinic`, `Counter`, `Token`, and `Prescription` collections with compound indexes, JWT dual-token authentication (access + refresh tokens), role-based and ownership-based authorization, and MongoDB aggregation pipelines.
 
-### Stack
+### Implemented Features & Functionalities
+1. **Authentication & Security (`bcrypt` + Dual JWT):**
+   - User registration & login with `bcryptjs` password hashing.
+   - Short-lived JWT Access Tokens (`15m`) and rotatable JWT Refresh Tokens (`7d`) stored per user.
+   - `helmet` security headers, `cors`, and centralized error normalization (`CastError`, duplicate key `11000`, `ValidationError`, JWT errors).
+2. **Clinic Management:**
+   - Admin creation, updating, and soft-deactivation of clinics mapped to specific doctors, departments, daily token limits, and average consultation durations.
+3. **Atomic Token Booking & Live Queue Engine:**
+   - Race-free daily sequential token numbering per clinic using `Counter.findOneAndUpdate` (`$inc`).
+   - Duplicate active booking prevention and daily capacity enforcement.
+   - Priority-aware queue ordering (`urgent` ahead of `normal`, then FIFO by `tokenNumber`).
+   - Live queue position and estimated wait time calculation.
+   - Strict state-machine transitions: `waiting` -> `called` -> `in-consultation` -> `completed` (plus `cancelled` / `no-show`).
+4. **Digital Prescriptions & Medical History:**
+   - Structured prescriptions (`diagnosis`, `symptoms`, `medicines[]`, `notes`, `followUpDate`) bound 1:1 to a `Token`.
+   - Doctor ownership verification (only the assigned doctor for an active/completed consultation can prescribe).
+   - Auto-completion of `in-consultation` tokens upon prescribing.
+   - Patient and doctor prescription history endpoints with strict ownership checks.
+5. **Analytics & Indexing (MongoDB Aggregation):**
+   - Clinic summary (status breakdown, average wait time, average consultation duration).
+   - Daily trends (last 30 days volume, completed, cancelled, no-show counts).
+   - Doctor workload metrics via `$group` + `$lookup`.
 
-| Tool | Used for |
-|---|---|
-| Node.js | Runtime |
-| Express 4 | Routing and middleware |
-| MongoDB | Database |
-| Mongoose | Schemas, validation and queries |
-| jsonwebtoken | Access and refresh tokens |
-| bcrypt | Password hashing |
-| dotenv | Reading config from `.env` |
-| nodemon | Auto restart during development |
-| Postman | Testing the API |
+### Technologies, Tools, Frameworks & Libraries
 
-### How these are used
+| Category | Technology / Library | Purpose in Solution |
+|---|---|---|
+| Runtime | **Node.js (v24+)** | Asynchronous event-driven JavaScript runtime |
+| Framework | **Express.js (`^4.21.2`)** | REST routing, middleware chain, and error handling |
+| Database & ODM | **MongoDB + Mongoose (`^8.9.5`)** | Schema validation, compound indexes, atomic counters, aggregations |
+| Authentication | **jsonwebtoken (`^9.0.2`)** | Access & refresh JWT signing and verification |
+| Password Hashing | **bcryptjs (`^2.4.3`)** | Salted password hashing before persistence |
+| Security & Logging | **helmet, cors, morgan, dotenv** | HTTP security headers, CORS, request logging, env config |
+| Testing | **node:test, supertest, mongodb-memory-server** | End-to-end integration tests against an in-memory MongoDB instance |
 
-Express is split into routes, controllers and middleware. Every protected request goes through `authenticate` (checks the JWT), `authorize` (checks the role) and `validate` (checks the body) before it reaches a controller. Errors from anywhere end up in one error handler that turns Mongoose, JWT and duplicate key errors into proper status codes.
-
-The daily token number comes from a small `counters` collection. Each booking does an atomic `$inc` on a key like `<doctorId>_<date>`, so two people booking at the same moment can never get the same number, and a new date starts from 1 on its own. A partial unique index on `patient + date` (only for `waiting` and `in_consultation` tokens) stops double booking at the database level. Token status changes are checked against a fixed list of allowed moves. The analytics endpoints use MongoDB aggregation pipelines. Passwords are hashed with bcrypt, and refresh tokens are stored hashed and rotated on every refresh.
+---
 
 ## C. How to Run the Application
 
-### Prerequisites
+### 1. Prerequisites & Software Requirements
+- **Node.js** `>= 18.0.0` (verified with `v24.14.1`)
+- **npm** `>= 9.0.0`
+- **MongoDB** (local MongoDB Community Server `>= 6.0` or a MongoDB Atlas connection URI) — *Note: automated tests use `mongodb-memory-server` and require no external MongoDB process.*
+- **Git** & **Postman** (optional, for manual API testing)
 
-- Node.js 18 or newer
-- npm
-- MongoDB, either installed locally (Community Server) or a free cluster on MongoDB Atlas
-- Git
-- Postman or any similar API client
-
-### Clone and install
-
+### 2. Clone the Repository
 ```bash
-git clone https://github.com/<your-username>/clinic-queue-api.git
+git clone <your-repository-url>
 cd clinic-queue-api
+```
+
+### 3. Install Dependencies
+```bash
 npm install
 ```
 
-### Environment variables
-
-Copy the example file and edit it.
-
+### 4. Configure Environment Variables
+Copy `.env.example` to `.env` and update the values as needed:
 ```bash
 cp .env.example .env
 ```
-
-| Variable | Meaning | Example |
-|---|---|---|
-| PORT | Port the server listens on | 5000 |
-| NODE_ENV | `development` or `production` | development |
-| MONGO_URI | MongoDB connection string | mongodb://127.0.0.1:27017/clinic_queue |
-| JWT_ACCESS_SECRET | Secret for access tokens | any long random string |
-| JWT_REFRESH_SECRET | Secret for refresh tokens, keep it different | another long random string |
-| JWT_ACCESS_EXPIRES | Access token lifetime | 15m |
-| JWT_REFRESH_EXPIRES | Refresh token lifetime | 7d |
-
-The server will not start if `MONGO_URI` or the two JWT secrets are missing.
-
-### Database setup
-
-Nothing has to be created by hand. Collections and indexes are created by Mongoose the first time the app runs.
-
-Local MongoDB: make sure `mongod` is running and keep the default `MONGO_URI` from the example file.
-
-MongoDB Atlas:
-
-1. Create a free cluster and a database user.
-2. Under Network Access, add your IP address.
-3. Click Connect, choose Drivers, copy the connection string and put it in `MONGO_URI`, adding the database name, for example `mongodb+srv://<user>:<password>@cluster0.xxxxx.mongodb.net/clinic_queue`.
-
-The first admin account has to be created directly in the database through a seed script. That script comes with the models and is not written yet.
-
-### Run
-
-```bash
-npm run dev     # with nodemon, restarts on changes
-npm start       # plain node
+Example `.env`:
+```env
+PORT=5000
+NODE_ENV=development
+MONGO_URI=mongodb://127.0.0.1:27017/clinic_queue_db
+JWT_ACCESS_SECRET=replace_with_strong_access_secret_min_32_chars
+JWT_REFRESH_SECRET=replace_with_strong_refresh_secret_min_32_chars
+JWT_ACCESS_EXPIRES_IN=15m
+JWT_REFRESH_EXPIRES_IN=7d
+CORS_ORIGIN=*
 ```
 
-There is no frontend at the moment. The backend is the whole project and is used through Postman.
+### 5. Database Setup & Connection
+- **Local MongoDB:** Ensure `mongod` is running on `127.0.0.1:27017`. Mongoose automatically creates collections and indexes on startup.
+- **MongoDB Atlas:** Replace `MONGO_URI` in `.env` with your Atlas SRV connection string.
 
-### Access
+### 6. Run the Application
+- **Development mode (with auto-reload via nodemon):**
+  ```bash
+  npm run dev
+  ```
+- **Production mode:**
+  ```bash
+  npm start
+  ```
+- **Run automated integration tests:**
+  ```bash
+  npm test
+  ```
 
-- API base URL: `http://localhost:5000/api`
-- Health check: `http://localhost:5000/api/health`
+### 7. Application Access URLs
+- **Base API URL:** `http://localhost:5000`
+- **Health Check:** `GET http://localhost:5000/api/health`
 
-A working setup prints `MongoDB connected` and `Server running on http://localhost:5000` in the terminal.
-
-### Project layout
-
-```
-config/        env.js, db.js
-controllers/   request handling and business logic
-middleware/    authenticate, authorize, validate, requestLogger, errorHandler
-models/        Mongoose schemas
-routes/        one router per feature
-utils/         AppError, catchAsync, token helpers, status transitions
-validators/    validation rules for request bodies
-app.js         express app
-server.js      entry point
-```
+---
 
 ## D. Actors / User Roles
 
-| Actor | What they do | Not allowed |
+| Actor | Role Key | Responsibilities & Permissions |
 |---|---|---|
-| Patient | Registers, logs in, books a token for themselves, checks queue position, cancels their own token, views their own prescriptions | Seeing other patients' tokens or prescriptions, touching the queue |
-| Receptionist | Searches patients by phone, books tokens on behalf of walk-in patients, views the live queue, cancels or skips tokens | Calling patients in, writing prescriptions, creating staff |
-| Doctor | Views their own queue, calls the next patient, completes or skips tokens, writes and edits prescriptions for their own patients, views history of patients they have treated | Touching another doctor's queue or prescriptions |
-| Admin | Creates and lists doctor and receptionist accounts, updates clinic settings (hours, average consult time), views analytics | Writing prescriptions |
+| **Patient** | `patient` | Register/login, manage own profile, browse active clinics, book a queue token for themselves, check live queue position & wait time, cancel own waiting/called token, view own prescription history. |
+| **Doctor** | `doctor` | View queue and call next patient **only for clinics assigned to them**, transition token statuses (`in-consultation`, `completed`, `no-show`), issue prescriptions for their own active/completed tokens, view patient prescription history and own clinic summary analytics. |
+| **Receptionist** | `receptionist` | Book tokens on behalf of walk-in patients (`patientId`), view clinic queues, call next waiting patient, update token statuses (`called`, `no-show`, `cancelled`). Cannot issue prescriptions or access admin analytics. |
+| **Admin** | `admin` | Full system management: list users by role, create/update/deactivate clinics and assign doctors, book/manage tokens across clinics, view any prescription, and access system-wide aggregation analytics (clinic summaries, daily trends, doctor workload). |
 
-An unregistered visitor can only register and log in.
+---
 
 ## E. Actor-Wise API Documentation
 
-Base URL: `http://localhost:5000/api`
+> **Authentication Header:** All protected endpoints require `Authorization: Bearer <accessToken>`.
 
-Protected routes need this header:
+---
 
-```
-Authorization: Bearer <accessToken>
-```
-
-Every response has the same shape.
-
-```json
-{ "success": true, "message": "...", "data": { } }
-```
-
-Errors look like this (`errors` is only present for validation problems):
-
-```json
-{
-  "success": false,
-  "message": "Validation failed",
-  "errors": ["email is not valid", "phone must be 10 digits"]
-}
-```
-
-Status codes used: 200, 201, 400 (bad input or invalid status change), 401 (not logged in or token expired), 403 (wrong role or not your record), 404, 409 (duplicate).
-
-### Public and all logged in users
+### 1. Public / Shared Auth & Clinic Discovery
 
 | Method | Endpoint | Description | Auth |
 |---|---|---|---|
-| POST | /api/auth/register | Register as a patient | None |
-| POST | /api/auth/login | Log in, returns access and refresh token | None |
-| POST | /api/auth/refresh | Get a new token pair using the refresh token | None (refresh token in body) |
-| POST | /api/auth/logout | Invalidate the stored refresh token | Any role |
-| GET | /api/clinic | Clinic name, hours and average consult time | Any role |
-| GET | /api/doctors | List doctors with specialization | Any role |
+| `GET` | `/api/health` | Health check | Public |
+| `POST` | `/api/auth/register` | Register a new user (`patient`, `doctor`, `receptionist`, `admin`) | Public |
+| `POST` | `/api/auth/login` | Login and receive access + refresh tokens | Public |
+| `POST` | `/api/auth/refresh` | Rotate refresh token for new token pair | Public |
+| `POST` | `/api/auth/logout` | Invalidate stored refresh token | Authenticated |
+| `GET` | `/api/auth/profile` | View own profile | Authenticated |
+| `PUT` | `/api/auth/profile` | Update own `name`, `phone`, or `specialization` | Authenticated |
+| `GET` | `/api/clinics` | Browse active clinics (optional `?department=`) | Public |
+| `GET` | `/api/clinics/:id` | Get single clinic details | Public |
 
-`POST /api/auth/register`
-
+#### Example: Register (`POST /api/auth/register`)
 ```json
 {
-  "name": "Rohit Sharma",
-  "email": "rohit@example.com",
-  "phone": "9876543210",
-  "password": "rohit@1234"
+  "name": "Patient Rahul",
+  "email": "rahul@clinic.test",
+  "password": "Password123",
+  "role": "patient",
+  "phone": "9876543210"
 }
 ```
-
-Response, 201:
-
+**Response (`201 Created`):**
 ```json
 {
   "success": true,
-  "message": "Registered successfully",
+  "message": "User registered successfully",
   "data": {
-    "user": { "id": "674b2c9e8f1a4d0012a3b4c5", "name": "Rohit Sharma", "role": "patient" }
+    "user": {
+      "id": "674f1a2b3c4d5e6f7a8b9c01",
+      "name": "Patient Rahul",
+      "email": "rahul@clinic.test",
+      "role": "patient",
+      "phone": "9876543210",
+      "isActive": true
+    },
+    "accessToken": "eyJhbGciOiJIUzI1NiIs...",
+    "refreshToken": "eyJhbGciOiJIUzI1NiIs..."
   }
 }
 ```
 
-`POST /api/auth/login`
+---
 
-```json
-{ "email": "rohit@example.com", "password": "rohit@1234" }
-```
+### 2. Actor: Patient (`role: "patient"`)
 
-Response, 200:
-
-```json
-{
-  "success": true,
-  "message": "Logged in",
-  "data": {
-    "accessToken": "eyJhbGciOi...",
-    "refreshToken": "eyJhbGciOi...",
-    "user": { "id": "674b2c9e8f1a4d0012a3b4c5", "name": "Rohit Sharma", "role": "patient" }
-  }
-}
-```
-
-`POST /api/auth/refresh`
-
-```json
-{ "refreshToken": "eyJhbGciOi..." }
-```
-
-Response, 200: a new `accessToken` and `refreshToken` in `data`. The old refresh token stops working.
-
-### Actor: Patient
-
-| Method | Endpoint | Description | Auth |
+| Method | Endpoint | Description | Auth & Ownership |
 |---|---|---|---|
-| POST | /api/tokens | Book a token for yourself | patient |
-| GET | /api/tokens/my | List your tokens | patient |
-| GET | /api/tokens/:id/position | People ahead of you and estimated wait | patient (own token) |
-| PATCH | /api/tokens/:id/cancel | Cancel your waiting token | patient (own token) |
-| GET | /api/prescriptions/my | Your prescription history | patient |
-| GET | /api/prescriptions/:id | One of your prescriptions | patient (own) |
+| `POST` | `/api/tokens` | Book a queue token for a clinic | `patient` (own) |
+| `GET` | `/api/tokens/my` | View personal token history | `patient` (own) |
+| `GET` | `/api/tokens/:id/position` | Check live queue position & estimated wait time | `patient` (must own token) |
+| `PATCH` | `/api/tokens/:id/cancel` | Cancel a `waiting` or `called` token | `patient` (must own token) |
+| `GET` | `/api/prescriptions/my` | View personal prescriptions | `patient` (own) |
+| `GET` | `/api/prescriptions/:id` | View a specific prescription | `patient` (must own prescription) |
 
-`POST /api/tokens`
-
-| Field | Type | Required | Notes |
-|---|---|---|---|
-| doctorId | string | yes | |
-| reason | string | no | Short note for the doctor |
-| date | string | no | `YYYY-MM-DD`, defaults to today |
-
+#### Example: Book Token (`POST /api/tokens`)
 ```json
 {
-  "doctorId": "674a1f3b8f1a4d0012a3b111",
-  "reason": "Fever since two days"
+  "clinicId": "674f1a2b3c4d5e6f7a8b9c10",
+  "priority": "normal",
+  "reason": "Routine blood pressure checkup"
 }
 ```
-
-Response, 201:
-
+**Response (`201 Created`):**
 ```json
 {
   "success": true,
-  "message": "Token booked",
+  "message": "Token booked successfully",
   "data": {
-    "token": {
-      "id": "674c0d1e8f1a4d0012a3b900",
-      "number": 7,
-      "doctor": "674a1f3b8f1a4d0012a3b111",
-      "date": "2026-11-30",
-      "status": "waiting"
-    }
-  }
-}
-```
-
-Booking a second active token the same day gives a 409 with "You already have an active token for this day".
-
-`GET /api/tokens/674c0d1e8f1a4d0012a3b900/position`
-
-```json
-{
-  "success": true,
-  "message": "Queue position fetched",
-  "data": {
-    "tokenNumber": 7,
+    "_id": "674f1b003c4d5e6f7a8b9c22",
+    "tokenNumber": 1,
+    "dateKey": "2026-12-04",
     "status": "waiting",
-    "patientsAhead": 3,
-    "estimatedWaitMinutes": 45
+    "priority": "normal",
+    "reason": "Routine blood pressure checkup"
   }
 }
 ```
 
-`GET /api/prescriptions/my` returns a list.
-
+#### Example: Check Queue Position (`GET /api/tokens/:id/position`)
+**Response (`200 OK`):**
 ```json
 {
   "success": true,
-  "message": "Prescriptions fetched",
   "data": {
-    "prescriptions": [
+    "tokenId": "674f1b003c4d5e6f7a8b9c22",
+    "tokenNumber": 1,
+    "status": "waiting",
+    "priority": "normal",
+    "dateKey": "2026-12-04",
+    "patientsAhead": 1,
+    "positionInQueue": 2,
+    "estimatedWaitMinutes": 15
+  }
+}
+```
+
+---
+
+### 3. Actor: Receptionist (`role: "receptionist"`)
+
+| Method | Endpoint | Description | Auth |
+|---|---|---|---|
+| `POST` | `/api/tokens` | Book a walk-in token for a patient (pass `patientId`) | `receptionist` |
+| `GET` | `/api/tokens/clinic/:clinicId/queue` | View active queue for a clinic | `receptionist` |
+| `POST` | `/api/tokens/clinic/:clinicId/call-next` | Call the next waiting token (priority-sorted) | `receptionist` |
+| `PATCH` | `/api/tokens/:id/status` | Transition token status (`called`, `in-consultation`, `no-show`, `cancelled`) | `receptionist` |
+| `PATCH` | `/api/tokens/:id/cancel` | Cancel a waiting/called token | `receptionist` |
+
+#### Example: Call Next Token (`POST /api/tokens/clinic/:clinicId/call-next`)
+**Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "message": "Called token #2",
+  "data": {
+    "_id": "674f1b103c4d5e6f7a8b9c33",
+    "tokenNumber": 2,
+    "priority": "urgent",
+    "status": "called",
+    "calledAt": "2026-12-04T06:00:00.000Z"
+  }
+}
+```
+
+---
+
+### 4. Actor: Doctor (`role: "doctor"`)
+
+| Method | Endpoint | Description | Auth & Ownership |
+|---|---|---|---|
+| `GET` | `/api/tokens/clinic/:clinicId/queue` | View active queue for assigned clinic | `doctor` (assigned clinic only) |
+| `POST` | `/api/tokens/clinic/:clinicId/call-next` | Call next waiting patient | `doctor` (assigned clinic only) |
+| `PATCH` | `/api/tokens/:id/status` | Transition token (`in-consultation`, `completed`, `no-show`) | `doctor` (own token only) |
+| `POST` | `/api/prescriptions` | Issue digital prescription for an active/completed token | `doctor` (assigned doctor only) |
+| `GET` | `/api/prescriptions/doctor` | View all prescriptions issued by self | `doctor` |
+| `GET` | `/api/prescriptions/patient/:patientId` | View a patient's prescription history | `doctor` |
+| `GET` | `/api/prescriptions/:id` | View a specific prescription | `doctor` (must be issuing doctor) |
+| `GET` | `/api/analytics/clinic/:clinicId/summary` | View aggregated clinic queue & wait-time summary | `doctor` (assigned clinic only) |
+
+#### Example: Create Prescription (`POST /api/prescriptions`)
+```json
+{
+  "tokenId": "674f1b003c4d5e6f7a8b9c22",
+  "diagnosis": "Mild Hypertension",
+  "symptoms": ["Headache", "Dizziness"],
+  "medicines": [
+    {
+      "name": "Amlodipine",
+      "dosage": "5mg",
+      "frequency": "Once daily",
+      "durationDays": 30,
+      "instructions": "After breakfast"
+    }
+  ],
+  "notes": "Reduce salt intake and monitor BP weekly"
+}
+```
+**Response (`201 Created`):**
+```json
+{
+  "success": true,
+  "message": "Prescription created successfully",
+  "data": {
+    "_id": "674f1c003c4d5e6f7a8b9c44",
+    "diagnosis": "Mild Hypertension",
+    "medicines": [
       {
-        "id": "674c1a208f1a4d0012a3ba10",
-        "doctor": "Dr. Meera Kapoor",
-        "diagnosis": "Viral fever",
-        "medicines": [
-          {
-            "name": "Paracetamol",
-            "dosage": "500mg",
-            "frequency": "Three times a day",
-            "durationDays": 3,
-            "instructions": "After food"
-          }
-        ],
-        "followUpDate": "2026-12-04",
-        "createdAt": "2026-11-30T05:42:11.000Z"
+        "name": "Amlodipine",
+        "dosage": "5mg",
+        "frequency": "Once daily",
+        "durationDays": 30,
+        "instructions": "After breakfast"
       }
     ]
   }
 }
 ```
 
-### Actor: Receptionist
+---
+
+### 5. Actor: Admin (`role: "admin"`)
 
 | Method | Endpoint | Description | Auth |
 |---|---|---|---|
-| GET | /api/patients?phone= | Find a registered patient by phone | receptionist |
-| POST | /api/tokens | Book a token for a walk-in patient (pass `patientId`) | receptionist |
-| GET | /api/tokens/queue?doctor=&date= | Live queue for a doctor | receptionist, doctor |
-| PATCH | /api/tokens/:id/cancel | Cancel any waiting token | receptionist |
-| PATCH | /api/tokens/:id/skip | Skip a waiting token | receptionist, doctor |
+| `GET` | `/api/auth/users` | List all users (optional `?role=doctor`) | `admin` |
+| `POST` | `/api/clinics` | Create a new clinic and assign a doctor | `admin` |
+| `PUT` | `/api/clinics/:id` | Update clinic configuration | `admin` |
+| `DELETE` | `/api/clinics/:id` | Soft-deactivate a clinic | `admin` |
+| `GET` | `/api/analytics/clinic/:clinicId/summary` | Aggregated clinic stats & average wait/consult times | `admin` |
+| `GET` | `/api/analytics/daily-trends` | Last 30 days token volume & status breakdown | `admin` |
+| `GET` | `/api/analytics/doctor-workload` | Per-doctor token & completion metrics | `admin` |
 
-A walk-in who has no account is registered through `POST /api/auth/register` first and then booked with their new id.
-
-`POST /api/tokens`
-
+#### Example: Create Clinic (`POST /api/clinics`)
 ```json
 {
-  "doctorId": "674a1f3b8f1a4d0012a3b111",
-  "patientId": "674b2c9e8f1a4d0012a3b4c5",
-  "reason": "Knee pain"
+  "name": "Heart Care Clinic",
+  "code": "CARD-01",
+  "department": "Cardiology",
+  "address": "Block A, Floor 2",
+  "doctorId": "674f1a2b3c4d5e6f7a8b9c02",
+  "maxDailyTokens": 50,
+  "avgConsultationMinutes": 15
 }
 ```
-
-Response, 201: same shape as the patient booking above, with `bookedBy` set to the receptionist.
-
-`GET /api/tokens/queue?doctor=674a1f3b8f1a4d0012a3b111&date=2026-11-30`
-
+**Response (`201 Created`):**
 ```json
 {
   "success": true,
-  "message": "Queue fetched",
+  "message": "Clinic created successfully",
   "data": {
-    "queue": [
-      { "id": "674c0d1e8f1a4d0012a3b8f1", "number": 5, "patient": "Anita Verma", "status": "in_consultation" },
-      { "id": "674c0d1e8f1a4d0012a3b8f2", "number": 6, "patient": "Sanjay Rao", "status": "waiting" },
-      { "id": "674c0d1e8f1a4d0012a3b900", "number": 7, "patient": "Rohit Sharma", "status": "waiting" }
-    ]
+    "_id": "674f1a2b3c4d5e6f7a8b9c10",
+    "name": "Heart Care Clinic",
+    "code": "CARD-01",
+    "department": "Cardiology",
+    "maxDailyTokens": 50,
+    "avgConsultationMinutes": 15,
+    "isActive": true
   }
 }
 ```
 
-### Actor: Doctor
-
-| Method | Endpoint | Description | Auth |
-|---|---|---|---|
-| GET | /api/tokens/queue | Own queue for today (doctor is taken from the login) | doctor |
-| PATCH | /api/tokens/call-next | Call the next waiting patient | doctor |
-| PATCH | /api/tokens/:id/complete | Mark the current consultation as done | doctor (own token) |
-| PATCH | /api/tokens/:id/skip | Skip a waiting token | doctor (own token) |
-| POST | /api/prescriptions | Write a prescription for a token | doctor (own token) |
-| PUT | /api/prescriptions/:id | Edit a prescription, same day only | doctor (author) |
-| GET | /api/prescriptions/:id | View a prescription | doctor (author) |
-| GET | /api/patients/:id/prescriptions | History of a patient this doctor has treated | doctor |
-
-`PATCH /api/tokens/call-next` has no body. It picks the lowest numbered waiting token for the doctor and moves it to `in_consultation`. It fails with 400 if the doctor already has someone inside.
-
+#### Example: Clinic Analytics Summary (`GET /api/analytics/clinic/:clinicId/summary`)
+**Response (`200 OK`):**
 ```json
 {
   "success": true,
-  "message": "Next patient called",
   "data": {
-    "token": {
-      "id": "674c0d1e8f1a4d0012a3b8f2",
-      "number": 6,
-      "patient": "Sanjay Rao",
-      "status": "in_consultation"
+    "clinic": {
+      "id": "674f1a2b3c4d5e6f7a8b9c10",
+      "name": "Heart Care Clinic",
+      "code": "CARD-01"
+    },
+    "totalTokens": 2,
+    "avgWaitMinutes": 0.01,
+    "avgConsultationMinutes": 0.02,
+    "byStatus": {
+      "completed": 1,
+      "called": 1
     }
-  }
-}
-```
-
-`POST /api/prescriptions`
-
-| Field | Type | Required | Notes |
-|---|---|---|---|
-| tokenId | string | yes | Must be this doctor's token, in consultation or completed |
-| diagnosis | string | yes | |
-| medicines | array | yes | At least one. Each needs name, dosage, frequency, durationDays (> 0). `instructions` is optional |
-| notes | string | no | |
-| followUpDate | string | no | `YYYY-MM-DD` |
-
-```json
-{
-  "tokenId": "674c0d1e8f1a4d0012a3b8f2",
-  "diagnosis": "Viral fever",
-  "medicines": [
-    {
-      "name": "Paracetamol",
-      "dosage": "500mg",
-      "frequency": "Three times a day",
-      "durationDays": 3,
-      "instructions": "After food"
-    }
-  ],
-  "notes": "Rest and plenty of fluids",
-  "followUpDate": "2026-12-04"
-}
-```
-
-Response, 201:
-
-```json
-{
-  "success": true,
-  "message": "Prescription saved",
-  "data": {
-    "prescription": {
-      "id": "674c1a208f1a4d0012a3ba10",
-      "token": "674c0d1e8f1a4d0012a3b8f2",
-      "diagnosis": "Viral fever",
-      "medicines": [
-        { "name": "Paracetamol", "dosage": "500mg", "frequency": "Three times a day", "durationDays": 3, "instructions": "After food" }
-      ],
-      "followUpDate": "2026-12-04"
-    }
-  }
-}
-```
-
-A second prescription for the same token gives 409. Another doctor's token gives 403.
-
-### Actor: Admin
-
-| Method | Endpoint | Description | Auth |
-|---|---|---|---|
-| POST | /api/admin/staff | Create a doctor or receptionist | admin |
-| GET | /api/admin/staff | List staff accounts | admin |
-| PUT | /api/admin/clinic | Update clinic name, hours, average consult time | admin |
-| GET | /api/analytics/wait-times | Average wait per doctor | admin |
-| GET | /api/analytics/peak-hours | Bookings grouped by hour of day | admin |
-| GET | /api/analytics/common-diagnoses | Most frequent diagnoses | admin |
-
-`POST /api/admin/staff`
-
-```json
-{
-  "name": "Dr. Meera Kapoor",
-  "email": "meera@clinic.com",
-  "phone": "9811122233",
-  "password": "meera@1234",
-  "role": "doctor",
-  "specialization": "General Physician"
-}
-```
-
-Response, 201:
-
-```json
-{
-  "success": true,
-  "message": "Staff account created",
-  "data": {
-    "user": { "id": "674a1f3b8f1a4d0012a3b111", "name": "Dr. Meera Kapoor", "role": "doctor" }
-  }
-}
-```
-
-`GET /api/analytics/wait-times`
-
-```json
-{
-  "success": true,
-  "message": "Wait times fetched",
-  "data": {
-    "waitTimes": [
-      { "doctor": "Dr. Meera Kapoor", "avgWaitMinutes": 38, "tokensServed": 112 }
-    ]
   }
 }
 ```

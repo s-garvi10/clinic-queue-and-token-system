@@ -1,21 +1,37 @@
 {
   "name": "clinic-queue-api",
-  "version": "0.1.0",
-  "description": "Token, queue and prescription backend for small clinics",
-  "main": "server.js",
+  "version": "1.0.0",
+  "description": "Smart Clinic Queue, Token Management & Digital Prescription REST API built with Node.js, Express, MongoDB/Mongoose, JWT Auth, and RBAC.",
+  "main": "src/server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "nodemon server.js"
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "test": "node --test tests/api.test.js"
   },
-  "license": "ISC",
+  "keywords": [
+    "clinic",
+    "queue",
+    "token",
+    "prescription",
+    "express",
+    "mongoose",
+    "jwt",
+    "rbac"
+  ],
+  "license": "MIT",
   "dependencies": {
-    "bcrypt": "^5.1.1",
-    "dotenv": "^16.4.5",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.9.0"
+    "mongoose": "^8.9.5",
+    "morgan": "^1.10.0"
   },
   "devDependencies": {
-    "nodemon": "^3.1.9"
+    "mongodb-memory-server": "^10.1.4",
+    "nodemon": "^3.1.9",
+    "supertest": "^7.0.0"
   }
 }

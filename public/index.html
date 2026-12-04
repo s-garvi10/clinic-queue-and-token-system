@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clinic Queue &amp; Prescription System</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Clinic Queue &amp; Prescriptions</h1>
+    </div>
+    <div id="userBadge" class="user-badge hidden">
+      <span id="userInfo"></span>
+      <button id="logoutBtn" class="btn btn-secondary">Logout</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="statusMsg" class="status hidden"></div>
+
+    <!-- Auth Section -->
+    <section id="authSection" class="card">
+      <div class="tabs">
+        <button id="tabLogin" class="tab active" type="button">Login</button>
+        <button id="tabRegister" class="tab" type="button">Register</button>
+      </div>
+
+      <form id="loginForm" class="form">
+        <label>Email <input type="email" id="loginEmail" required placeholder="user@clinic.test" /></label>
+        <label>Password <input type="password" id="loginPassword" required placeholder="******" /></label>
+        <button type="submit" class="btn">Login</button>
+      </form>
+
+      <form id="registerForm" class="form hidden">
+        <label>Name <input type="text" id="regName" required placeholder="Full name" /></label>
+        <label>Email <input type="email" id="regEmail" required placeholder="user@clinic.test" /></label>
+        <label>Password <input type="password" id="regPassword" required minlength="6" placeholder="Min 6 chars" /></label>
+        <label>Role
+          <select id="regRole">
+            <option value="patient">Patient</option>
+            <option value="doctor">Doctor</option>
+            <option value="receptionist">Receptionist</option>
+            <option value="admin">Admin</option>
+          </select>
+        </label>
+        <label id="specWrap" class="hidden">Specialization
+          <input type="text" id="regSpec" placeholder="e.g. Cardiology" />
+        </label>
+        <button type="submit" class="btn">Register</button>
+      </form>
+    </section>
+
+    <!-- Main Dashboard (visible after login) -->
+    <div id="dashboard" class="hidden">
+      <!-- Clinics -->
+      <section class="card">
+        <div class="row-between">
+          <h2>Clinics</h2>
+          <button id="refreshClinicsBtn" class="btn btn-secondary" type="button">Refresh</button>
+        </div>
+        <div id="clinicsList" class="list"></div>
+
+        <!-- Admin: Create Clinic -->
+        <form id="createClinicForm" class="form divider hidden">
+          <h3>Create Clinic (Admin)</h3>
+          <div class="grid-2">
+            <label>Name <input type="text" id="clinicName" required placeholder="Heart Care Clinic" /></label>
+            <label>Code <input type="text" id="clinicCode" required placeholder="CARD-01" /></label>
+            <label>Department <input type="text" id="clinicDept" required placeholder="Cardiology" /></label>
+            <label>Doctor ID <input type="text" id="clinicDoctorId" required placeholder="Doctor User _id" /></label>
+          </div>
+          <button type="submit" class="btn">Create Clinic</button>
+        </form>
+      </section>
+
+      <!-- Patient Panel -->
+      <section id="patientPanel" class="card hidden">
+        <h2>Patient Actions</h2>
+        <form id="bookTokenForm" class="form">
+          <div class="grid-2">
+            <label>Clinic
+              <select id="bookClinicSelect" required></select>
+            </label>
+            <label>Priority
+              <select id="bookPriority">
+                <option value="normal">Normal</option>
+                <option value="urgent">Urgent</option>
+              </select>
+            </label>
+          </div>
+          <label>Reason <input type="text" id="bookReason" placeholder="Routine checkup" /></label>
+          <button type="submit" class="btn">Book Token</button>
+        </form>
+
+        <div class="divider">
+          <div class="row-between">
+            <h3>My Tokens</h3>
+            <button id="refreshMyTokensBtn" class="btn btn-secondary" type="button">Refresh</button>
+          </div>
+          <div id="myTokensList" class="list"></div>
+        </div>
+
+        <div class="divider">
+          <div class="row-between">
+            <h3>My Prescriptions</h3>
+            <button id="refreshMyPresBtn" class="btn btn-secondary" type="button">Refresh</button>
+          </div>
+          <div id="myPresList" class="list"></div>
+        </div>
+      </section>
+
+      <!-- Staff (Doctor / Receptionist / Admin) Queue Panel -->
+      <section id="staffPanel" class="card hidden">
+        <h2>Clinic Queue Management</h2>
+        <div class="row">
+          <select id="queueClinicSelect"></select>
+          <button id="loadQueueBtn" class="btn btn-secondary" type="button">Load Queue</button>
+          <button id="callNextBtn" class="btn" type="button">Call Next</button>
+        </div>
+        <div id="queueList" class="list"></div>
+
+        <!-- Doctor Prescription Form -->
+        <form id="prescribeForm" class="form divider hidden">
+          <h3>Issue Prescription (Doctor)</h3>
+          <div class="grid-2">
+            <label>Token ID <input type="text" id="presTokenId" required placeholder="In-consultation Token _id" /></label>
+            <label>Diagnosis <input type="text" id="presDiagnosis" required placeholder="Mild Hypertension" /></label>
+            <label>Medicine Name <input type="text" id="presMedName" required placeholder="Amlodipine" /></label>
+            <label>Dosage <input type="text" id="presMedDosage" required placeholder="5mg" /></label>
+            <label>Frequency <input type="text" id="presMedFreq" required placeholder="Once daily" /></label>
+            <label>Duration (Days) <input type="number" id="presMedDays" required min="1" value="7" /></label>
+          </div>
+          <label>Notes <input type="text" id="presNotes" placeholder="After breakfast" /></label>
+          <button type="submit" class="btn">Create Prescription</button>
+        </form>
+      </section>
+
+      <!-- Admin Analytics Panel -->
+      <section id="adminPanel" class="card hidden">
+        <div class="row-between">
+          <h2>Analytics (Admin)</h2>
+          <button id="loadAnalyticsBtn" class="btn btn-secondary" type="button">Load Analytics</button>
+        </div>
+        <pre id="analyticsOut" class="code-box">Click "Load Analytics" to view daily trends &amp; doctor workload.</pre>
+      </section>
+    </div>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

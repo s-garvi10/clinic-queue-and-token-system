@@ -1,0 +1,49 @@
+const path = require('path');
+const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const morgan = require('morgan');
+
+const authRoutes = require('./routes/authRoutes');
+const clinicRoutes = require('./routes/clinicRoutes');
+const tokenRoutes = require('./routes/tokenRoutes');
+const prescriptionRoutes = require('./routes/prescriptionRoutes');
+const analyticsRoutes = require('./routes/analyticsRoutes');
+const { notFound, errorHandler } = require('./middleware/errorHandler');
+
+const app = express();
+
+// Security, CORS, body parsing, and request logging middleware chain
+app.use(helmet());
+app.use(
+  cors({
+    origin: process.env.CORS_ORIGIN || '*',
+  })
+);
+app.use(express.json({ limit: '100kb' }));
+app.use(express.static(path.join(__dirname, '../public')));
+if (process.env.NODE_ENV !== 'test') {
+  app.use(morgan('dev'));
+}
+
+// Health check endpoint
+app.get('/api/health', (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: 'Clinic Queue & Prescription API is running',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Mount feature routes
+app.use('/api/auth', authRoutes);
+app.use('/api/clinics', clinicRoutes);
+app.use('/api/tokens', tokenRoutes);
+app.use('/api/prescriptions', prescriptionRoutes);
+app.use('/api/analytics', analyticsRoutes);
+
+// 404 and global error handlers
+app.use(notFound);
+app.use(errorHandler);
+
+module.exports = app;
