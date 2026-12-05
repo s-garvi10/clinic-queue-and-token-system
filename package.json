@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node --test tests/api.test.js"
+    "build": "npm --prefix frontend run build",
+    "test": "node --test tests/api.test.js",
+    "dev:all": "concurrently -n api,web -c blue,green \"npm run dev\" \"npm --prefix frontend run dev\""
   },
   "keywords": [
     "clinic",
@@ -30,6 +32,7 @@
     "morgan": "^1.10.0"
   },
   "devDependencies": {
+    "concurrently": "^10.1.0",
     "mongodb-memory-server": "^10.1.4",
     "nodemon": "^3.1.9",
     "supertest": "^7.0.0"

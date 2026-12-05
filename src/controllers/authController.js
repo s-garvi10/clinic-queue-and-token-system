@@ -23,7 +23,7 @@ function sanitizeUser(user) {
 
 /**
  * POST /api/auth/register
- * Register a new user (patient is public; doctor & receptionist require staffCode).
+ * Register patients publicly; staff accounts require a role-specific authorization code.
  */
 const register = asyncHandler(async (req, res) => {
   const {
@@ -43,15 +43,17 @@ const register = asyncHandler(async (req, res) => {
     throw new AppError(`Invalid role. Allowed: ${USER_ROLES.join(', ')}`, 400);
   }
 
-  if (role === 'doctor' || role === 'receptionist') {
-    const expectedCode =
-      role === 'doctor'
-        ? process.env.DOCTOR_REG_CODE
-        : process.env.RECEPTIONIST_REG_CODE;
+  if (role !== 'patient') {
+    const expectedCodeByRole = {
+      doctor: process.env.DOCTOR_REG_CODE,
+      receptionist: process.env.RECEPTIONIST_REG_CODE,
+      admin: process.env.ADMIN_REG_CODE,
+    };
+    const expectedCode = expectedCodeByRole[role];
 
     if (!expectedCode || staffCode !== expectedCode) {
       throw new AppError(
-        `Invalid or missing staff authorization code for role '${role}'`,
+        `Invalid or missing authorization code for role '${role}'`,
         403
       );
     }

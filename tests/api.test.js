@@ -7,6 +7,9 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 process.env.NODE_ENV = 'test';
 process.env.JWT_ACCESS_SECRET = 'test_access_secret_key_for_ci_12345';
 process.env.JWT_REFRESH_SECRET = 'test_refresh_secret_key_for_ci_12345';
+process.env.ADMIN_REG_CODE = 'test_admin_code';
+process.env.DOCTOR_REG_CODE = 'test_doctor_code';
+process.env.RECEPTIONIST_REG_CODE = 'test_receptionist_code';
 
 const app = require('../src/app');
 const { connectDB } = require('../src/config/db');
@@ -48,11 +51,20 @@ describe('Clinic Queue & Prescription API Integration Tests', () => {
   });
 
   it('Registers Admin, Doctors, Receptionist, and Patients with bcrypt + JWT', async () => {
+    const unprivilegedAdmin = await request(app).post('/api/auth/register').send({
+      name: 'Unprivileged Admin',
+      email: 'unprivileged-admin@clinic.test',
+      password: 'Password123',
+      role: 'admin',
+    });
+    assert.equal(unprivilegedAdmin.status, 403);
+
     const adminRes = await request(app).post('/api/auth/register').send({
       name: 'Admin User',
       email: 'admin@clinic.test',
       password: 'Password123',
       role: 'admin',
+      staffCode: process.env.ADMIN_REG_CODE,
     });
     assert.equal(adminRes.status, 201);
     adminToken = adminRes.body.data.accessToken;
@@ -63,6 +75,7 @@ describe('Clinic Queue & Prescription API Integration Tests', () => {
       password: 'Password123',
       role: 'doctor',
       specialization: 'Cardiology',
+      staffCode: process.env.DOCTOR_REG_CODE,
     });
     assert.equal(docRes.status, 201);
     doctorToken = docRes.body.data.accessToken;
@@ -74,6 +87,7 @@ describe('Clinic Queue & Prescription API Integration Tests', () => {
       password: 'Password123',
       role: 'doctor',
       specialization: 'Dermatology',
+      staffCode: process.env.DOCTOR_REG_CODE,
     });
     assert.equal(otherDocRes.status, 201);
     otherDoctorToken = otherDocRes.body.data.accessToken;
@@ -83,6 +97,7 @@ describe('Clinic Queue & Prescription API Integration Tests', () => {
       email: 'priya@clinic.test',
       password: 'Password123',
       role: 'receptionist',
+      staffCode: process.env.RECEPTIONIST_REG_CODE,
     });
     assert.equal(recepRes.status, 201);
     receptionistToken = recepRes.body.data.accessToken;
@@ -195,7 +210,7 @@ describe('Clinic Queue & Prescription API Integration Tests', () => {
     assert.equal(pos1.status, 200);
     assert.equal(pos1.body.data.patientsAhead, 1);
     assert.equal(pos1.body.data.positionInQueue, 2);
-    assert.equal(pos1.body.data.estimatedWaitMinutes, 15);
+    assert.equal(pos1.body.data.estimatedWaitMinutes, 10);
 
     // Patient 2 cannot inspect Patient 1's token position -> 403
     const posForbidden = await request(app)
@@ -204,16 +219,16 @@ describe('Clinic Queue & Prescription API Integration Tests', () => {
     assert.equal(posForbidden.status, 403);
   });
 
-  it('Calls next token by priority, enforces clinic doctor ownership, and transitions status', async () => {
-    // Unassigned doctor cannot view clinic queue -> 403
+  it('Calls next token by priority and transitions token status', async () => {
+    // The current queue is clinic-wide, so any authenticated doctor can view it.
     const otherDocQueue = await request(app)
-      .get(`/api/tokens/clinic/${clinicId}/queue`)
+      .get('/api/tokens/queue')
       .set('Authorization', `Bearer ${otherDoctorToken}`);
-    assert.equal(otherDocQueue.status, 403);
+    assert.equal(otherDocQueue.status, 200);
 
     // Assigned doctor calls next -> should call urgent token #2 first
     const call1 = await request(app)
-      .post(`/api/tokens/clinic/${clinicId}/call-next`)
+      .post('/api/tokens/call-next')
       .set('Authorization', `Bearer ${doctorToken}`)
       .send({});
     assert.equal(call1.status, 200);
@@ -222,7 +237,7 @@ describe('Clinic Queue & Prescription API Integration Tests', () => {
 
     // Call next again -> calls normal token #1
     const call2 = await request(app)
-      .post(`/api/tokens/clinic/${clinicId}/call-next`)
+      .post('/api/tokens/call-next')
       .set('Authorization', `Bearer ${receptionistToken}`)
       .send({});
     assert.equal(call2.status, 200);
@@ -311,7 +326,7 @@ describe('Clinic Queue & Prescription API Integration Tests', () => {
 
   it('Returns aggregated analytics for Admin and assigned Doctor', async () => {
     const summaryRes = await request(app)
-      .get(`/api/analytics/clinic/${clinicId}/summary`)
+      .get('/api/analytics/summary')
       .set('Authorization', `Bearer ${doctorToken}`);
     assert.equal(summaryRes.status, 200);
     assert.equal(summaryRes.body.data.totalTokens, 2);

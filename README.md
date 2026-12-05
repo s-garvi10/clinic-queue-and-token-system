@@ -93,7 +93,12 @@ JWT_REFRESH_SECRET=replace_with_strong_refresh_secret_min_32_chars
 JWT_ACCESS_EXPIRES_IN=15m
 JWT_REFRESH_EXPIRES_IN=7d
 CORS_ORIGIN=*
+DOCTOR_REG_CODE=replace_with_doctor_registration_code
+RECEPTIONIST_REG_CODE=replace_with_receptionist_registration_code
+ADMIN_REG_CODE=replace_with_admin_registration_code
 ```
+
+Patient registration is public. Doctor, receptionist, and admin registration requires the corresponding code above in the `staffCode` field; keep these codes private.
 
 ### 5. Database Setup & Connection
 - **Local MongoDB:** Ensure `mongod` is running on `127.0.0.1:27017`. Mongoose automatically creates collections and indexes on startup.
@@ -106,6 +111,7 @@ CORS_ORIGIN=*
   ```
 - **Production mode:**
   ```bash
+  npm run build
   npm start
   ```
 - **Run automated integration tests:**

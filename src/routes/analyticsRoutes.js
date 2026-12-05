@@ -10,8 +10,8 @@ const router = express.Router();
 
 router.use(protect);
 
-router.get('/summary', authorize('doctor', 'receptionist'), getClinicSummary);
-router.get('/daily-trends', authorize('doctor', 'receptionist'), getDailyTrends);
-router.get('/doctor-workload', authorize('doctor'), getDoctorWorkload);
+router.get('/summary', authorize('doctor', 'receptionist', 'admin'), getClinicSummary);
+router.get('/daily-trends', authorize('doctor', 'receptionist', 'admin'), getDailyTrends);
+router.get('/doctor-workload', authorize('doctor', 'admin'), getDoctorWorkload);
 
 module.exports = router;
